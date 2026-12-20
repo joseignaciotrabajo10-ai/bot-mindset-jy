@@ -297,6 +297,69 @@ def responder(destinatario, reglas, nombre):
             enviar(destinatario, {"attachment": {"type": tipo_api, "payload": {"url": url}}})
 
 
+# Un solo mensaje por vez: memoria de en qué va la conversación con cada persona.
+HORAS_PREGUNTAS = 72  # cuánto se esperan las respuestas a las preguntas
+DIAS_SIN_BIENVENIDA = 7  # el mensaje para textos sin tema sale una vez por semana por persona
+_preguntas_enviadas = {}
+_ultima_del_bot = {}
+_whatsapp_recibido = {}
+_atendido_por_equipo = {}
+
+
+def hace_menos(registro, usuario, segundos):
+    with _candado:
+        return time.time() - registro.get(usuario, 0) < segundos
+
+
+def anotar_envio(usuario, regla):
+    with _candado:
+        _ultima_del_bot[usuario] = time.time()
+        if regla.get("hace_preguntas"):
+            _preguntas_enviadas[usuario] = time.time()
+
+
+def elegir_regla(usuario, texto, reglas, config):
+    """Elige UNA sola respuesta (o ninguna). Si el texto toca varios temas, gana
+    la regla que está más arriba en respuestas.json."""
+    if any(r.get("exclusiva") for r in reglas):
+        with _candado:
+            _whatsapp_recibido[usuario] = time.time()
+        return next(r for r in reglas if r.get("exclusiva"))
+    if hace_menos(_whatsapp_recibido, usuario, HORAS_PREGUNTAS * 3600):
+        return None  # ya dejó su WhatsApp: sigue una persona, el bot no insiste
+    normal = normalizar(texto)
+    es_pregunta = "?" in texto
+    if hace_menos(_preguntas_enviadas, usuario, HORAS_PREGUNTAS * 3600):
+        # Ya recibió las preguntas: lo que escriba puede ser la respuesta a ellas.
+        directas = [r for r in reglas if r.get("responde_siempre")]
+        if directas:
+            regla = directas[0]
+            if regla.get("texto_corto"):
+                regla = dict(regla, respuesta=[{"texto": regla["texto_corto"]}], hace_preguntas=False)
+            return regla
+        if not es_pregunta:
+            pide_info = contiene(normal, ["info", "informacion"])
+            trae_datos = re.search(r"\d", texto) or len(normal.split()) >= 4 or any(
+                r["nombre"] == "turnos" for r in reglas)
+            datos = config.get("datos_recibidos")
+            if datos and trae_datos and not pide_info:
+                return dict(datos, nombre="datos", minutos=HORAS_PREGUNTAS * 60)
+            return None
+        reglas = [r for r in reglas if not r.get("hace_preguntas")]
+    if reglas:
+        return reglas[0]
+    # Mensaje sin tema conocido. No se usa con quien ya conversa con el equipo, ni
+    # para un "gracias" o un emoji después de una respuesta del bot.
+    bienvenida = config.get("bienvenida") or {}
+    if not bienvenida.get("activa") or not re.search(r"[a-z]", normal):
+        return None
+    if hace_menos(_atendido_por_equipo, usuario, DIAS_SIN_BIENVENIDA * 86400):
+        return None
+    if hace_menos(_ultima_del_bot, usuario, 86400) and not es_pregunta:
+        return None
+    return dict(bienvenida, nombre="bienvenida", minutos=DIAS_SIN_BIENVENIDA * 1440)
+
+
 def procesar_evento(datos):
     if datos.get("object") != "instagram":
         return
@@ -322,6 +385,8 @@ def procesar_evento(datos):
                 if destinatario and not es_eco_del_bot(destinatario, mensaje.get("mid")):
                     horas = config.get("horas_pausa_si_responde_equipo", 12)
                     pausar(destinatario, horas)
+                    with _candado:
+                        _atendido_por_equipo[destinatario] = time.time()
                     log(f"El equipo le respondió a {destinatario}: bot en pausa {horas} h con esa persona")
                 continue
             if remitente and remitente != mi_id:
@@ -338,19 +403,17 @@ def procesar_evento(datos):
             for regla in reglas_pendientes_por_si(remitente, texto, config):
                 if regla not in reglas:
                     reglas.insert(0, regla)
-            if not reglas:
-                bienvenida = config.get("bienvenida") or {}
-                if not bienvenida.get("activa"):
-                    log("  sin palabra clave, no se responde")
-                    continue
-                reglas = [dict(bienvenida, nombre="bienvenida")]
-            minutos = config.get("minutos_entre_respuestas", 30)
+            regla = elegir_regla(remitente, texto, reglas, config)
+            if not regla:
+                log("  no hace falta responder")
+                continue
+            minutos = regla.get("minutos", config.get("minutos_entre_respuestas", 30))
             pendientes = []
-            for regla in reglas:
-                if puede_responder(remitente, regla["nombre"], minutos):
-                    pendientes.append(regla)
-                else:
-                    log(f"  ya se le respondió '{regla['nombre']}' hace poco, se omite")
+            if puede_responder(remitente, regla["nombre"], minutos):
+                pendientes.append(regla)
+                anotar_envio(remitente, regla)
+            else:
+                log(f"  ya se le respondió '{regla['nombre']}' hace poco, se omite")
             if pendientes:
                 log("  reglas:", ", ".join(r["nombre"] for r in pendientes))
                 nombre = nombre_de_usuario(remitente)
@@ -407,6 +470,7 @@ def procesar_comentario(valor, mi_id, config):
     if not reglas:
         log("  sin palabra clave, no se responde")
         return
+    reglas = reglas[:1]  # un solo tema por mensaje
     minutos = config.get("minutos_entre_respuestas", 180)
     reglas = [r for r in reglas if puede_responder(autor, "comentario:" + r["nombre"], minutos)]
     if not reglas:
@@ -415,6 +479,7 @@ def procesar_comentario(valor, mi_id, config):
     log("  reglas:", ", ".join(r["nombre"] for r in reglas))
     nombre = nombre_de_usuario(autor)
     enviar(autor, {"text": texto_unido(reglas, nombre, "texto_comentario")}, {"comment_id": comment_id})
+    anotar_envio(autor, reglas[0])
     # Qué mandar si responde "sí": la misma regla, o la que indique "si_envia"
     # (ej. "recurrente" explica el pago y con el "sí" se mandan los planes con imagen).
     con_imagen = []

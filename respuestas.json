@@ -8,13 +8,13 @@
       "programa",
       "precio"
     ],
-    "texto": "¡Hola de nuevo {nombre}! 👋\n\n¿Te hizo sentido el programa? Si trabajas por turnos y quieres bajar esos kilos de una vez, este es el momento 💪\n\n{cierre}"
+    "texto": "¡Hola {nombre}! Si prefieres, déjame solo tu WhatsApp y lo conversamos por ahí 📲"
   },
   "comentarios": {
     "activo": true,
     "respuesta_publica": "¡Te envié la info por DM! 📩🔥"
   },
-  "cierre": "🔥 Si quieres saber si el programa es para ti, déjame tu WhatsApp y te contacto personalmente para conversar tu caso 📲\n\nY si tienes otra pregunta, escríbela por aquí y te respondo 🙌",
+  "cierre": "Déjame tu WhatsApp y te escribo personalmente para ver tu caso 📲",
   "reglas": [
     {
       "nombre": "whatsapp recibido",
@@ -23,12 +23,39 @@
       "palabras_clave": [],
       "respuesta": [
         {
-          "texto": "¡Muchas gracias {nombre}! 🙌\n\nTe voy a escribir por WhatsApp muy pronto para conversar tu caso y ver cómo te puedo ayudar 💪\n\n¡Vamos con todo! 🏆"
+          "texto": "¡Gracias {nombre}! 🙌 Te escribo por WhatsApp para ver tu caso 💪"
         }
       ],
       "excepto": [
         "rut"
       ]
+    },
+    {
+      "nombre": "precio",
+      "palabras_clave": [
+        "precio",
+        "precios",
+        "valor",
+        "valores",
+        "plan",
+        "planes",
+        "cuanto sale",
+        "cuanto cuesta",
+        "cuanto vale",
+        "cuanto valen",
+        "cuanto es",
+        "costo",
+        "tarifa",
+        "mensualidad"
+      ],
+      "respuesta": [
+        {
+          "texto": "¡Hola {nombre}! 👋 El programa dura 3 meses y el valor depende de tu caso y tus turnos.\n\nPara decirte el tuyo, cuéntame:\n1. ¿En qué trabajas y qué turno tienes?\n2. ¿Cuál es tu objetivo?\n3. ¿Cuánto mides y pesas?\n4. ¿Cuál es tu WhatsApp?\n\nLo reviso y te escribo personalmente 🙌"
+        }
+      ],
+      "texto_corto": "El valor depende de tu caso y tus turnos 🙌 {cierre}",
+      "hace_preguntas": true,
+      "responde_siempre": true
     },
     {
       "nombre": "programa",
@@ -54,33 +81,29 @@
       ],
       "respuesta": [
         {
-          "texto": "¡Hola {nombre}! 👋 Gracias por escribir 🙌\n\nJOSE IGNACIO MINDSET es un programa de coaching exclusivo para personas que trabajan en minería o por turnos 🏗️⛏️\n\nCon mi método Mindset te ayudo a perder de 8 a 12 kilos, generando hábitos sustentables y una mentalidad inquebrantable 🧠💪\n\nYa son más de 50 casos de éxito 🏆\n\nLos programas son 100% trimestrales: tres meses de compromiso con tu objetivo, el tiempo justo para que los cambios se queden contigo.\n\n{cierre}"
+          "texto": "¡Hola {nombre}! 👋 Soy Jose Ignacio. Ayudo a mineros y personas que trabajan por turnos a bajar de 8 a 12 kilos en 3 meses 💪\n\nPara ver tu caso, cuéntame:\n1. ¿En qué trabajas y qué turno tienes?\n2. ¿Cuál es tu objetivo?\n3. ¿Cuánto mides y pesas?\n4. ¿Cuál es tu WhatsApp?\n\nLo reviso y te escribo personalmente 🙌"
         }
-      ]
+      ],
+      "hace_preguntas": true
     },
     {
-      "nombre": "precio",
+      "nombre": "resultados",
       "palabras_clave": [
-        "precio",
-        "precios",
-        "valor",
-        "valores",
-        "plan",
-        "planes",
-        "cuanto sale",
-        "cuanto cuesta",
-        "cuanto vale",
-        "cuanto valen",
-        "cuanto es",
-        "costo",
-        "tarifa",
-        "mensualidad"
+        "resultados",
+        "resultado",
+        "casos",
+        "testimonios",
+        "testimonio",
+        "funciona",
+        "sirve",
+        "antes y despues"
       ],
       "respuesta": [
         {
-          "texto": "¡Hola {nombre}! 👋\n\nMis programas son 100% trimestrales 📅 Son tres meses trabajando juntos para que bajes de 8 a 12 kilos y, sobre todo, para que no los vuelvas a subir 💪\n\nEl valor depende de tu caso y tus turnos, por eso prefiero contártelo personalmente 🙌\n\n{cierre}"
+          "texto": "¡Hola {nombre}! 👋 Ya son más de 50 casos de éxito 🏆 Puedes ver varios en mis publicaciones y destacados.\n\n{cierre}"
         }
-      ]
+      ],
+      "responde_siempre": true
     },
     {
       "nombre": "turnos",
@@ -101,34 +124,23 @@
       ],
       "respuesta": [
         {
-          "texto": "¡Hola {nombre}! 👋\n\nSé lo difícil que es mantenerse en forma con turnos: comida de casino, horarios cambiados, poco descanso y días de bajada sin rutina 😮‍💨\n\nPor eso creé el método Mindset, pensado 100% para quienes trabajan en minería o por turnos ⛏️ Adaptamos la alimentación y el entrenamiento a tu sistema, tanto en faena como en tus días libres 💪\n\n{cierre}"
-        }
-      ]
-    },
-    {
-      "nombre": "resultados",
-      "palabras_clave": [
-        "resultados",
-        "resultado",
-        "casos",
-        "testimonios",
-        "testimonio",
-        "funciona",
-        "sirve",
-        "antes y despues"
-      ],
-      "respuesta": [
-        {
-          "texto": "¡Hola {nombre}! 👋\n\nYa son más de 50 casos de éxito con el método Mindset 🏆 Personas que trabajan por turnos y lograron bajar de 8 a 12 kilos en un trimestre, con hábitos que se mantienen en el tiempo 💪\n\nPuedes ver varios de sus cambios en mis publicaciones y destacados 📲\n\n{cierre}"
+          "texto": "¡Hola {nombre}! 👋 Sí, el programa se adapta a tu turno: alimentación y entrenamiento tanto en faena como en tus días libres ⛏️\n\n{cierre}"
         }
       ]
     }
   ],
   "bienvenida": {
-    "activa": false,
+    "activa": true,
     "respuesta": [
       {
-        "texto": "¡Hola {nombre}! 👋 Gracias por escribir. En un rato te respondo 🙌"
+        "texto": "¡Hola {nombre}! 👋 Gracias por escribirme. Leo tu mensaje y te respondo personalmente apenas pueda 🙌\n\nSi es por el programa para bajar de peso trabajando por turnos, escríbeme INFO 💪"
+      }
+    ]
+  },
+  "datos_recibidos": {
+    "respuesta": [
+      {
+        "texto": "¡Gracias {nombre}! 🙌 Con eso reviso tu caso. Si aún no me dejas tu WhatsApp, escríbemelo por aquí y te contacto 📲"
       }
     ]
   }
