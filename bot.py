@@ -360,6 +360,45 @@ def elegir_regla(usuario, texto, reglas, config):
     return dict(bienvenida, nombre="bienvenida", minutos=DIAS_SIN_BIENVENIDA * 1440)
 
 
+# Espera corta antes de contestar: si la persona manda varios mensajes seguidos se
+# leen juntos y sale una sola respuesta. También da tiempo a que llegue el aviso
+# del mensaje automático del anuncio.
+_mensajes_juntos = {}
+
+
+def es_del_anuncio(texto, config):
+    """True si el texto es una pregunta del anuncio que Meta ya contesta sola."""
+    limpio = " ".join(re.findall(r"\w+", normalizar(texto)))
+    return any(limpio == " ".join(re.findall(r"\w+", normalizar(p)))
+               for p in (config.get("anuncio") or {}).get("preguntas", []))
+
+
+def es_cuestionario_del_anuncio(texto, config):
+    marca = (config.get("anuncio") or {}).get("respuesta_contiene")
+    return bool(marca and texto and normalizar(marca) in normalizar(texto))
+
+
+def recibir_dm(usuario, texto, config):
+    with _candado:
+        textos, anterior = _mensajes_juntos.get(usuario, ([], None))
+        if anterior:
+            anterior.cancel()
+        timer = threading.Timer(config.get("segundos_espera", 12), contestar_juntos, args=(usuario,))
+        timer.daemon = True
+        _mensajes_juntos[usuario] = (textos + [texto], timer)
+    timer.start()
+
+
+def contestar_juntos(usuario):
+    try:
+        with _candado:
+            textos, _ = _mensajes_juntos.pop(usuario, ([], None))
+        if textos:
+            contestar_dm(usuario, textos, cargar_respuestas())
+    except Exception as e:  # el timer corre aparte: que un error no pase inadvertido
+        log("ERROR al contestar:", repr(e))
+
+
 def procesar_evento(datos):
     if datos.get("object") != "instagram":
         return
@@ -382,7 +421,11 @@ def procesar_evento(datos):
                 # Mensaje que salió de la cuenta del gym: si no lo mandó el bot, lo
                 # escribió alguien del equipo y el bot se calla con esa persona.
                 destinatario = str(evento.get("recipient", {}).get("id", ""))
-                if destinatario and not es_eco_del_bot(destinatario, mensaje.get("mid")):
+                if destinatario and es_cuestionario_del_anuncio(texto, config):
+                    with _candado:
+                        _preguntas_enviadas[destinatario] = _ultima_del_bot[destinatario] = time.time()
+                    log(f"El anuncio ya le mandó las preguntas a {destinatario}")
+                elif destinatario and not es_eco_del_bot(destinatario, mensaje.get("mid")):
                     horas = config.get("horas_pausa_si_responde_equipo", 12)
                     pausar(destinatario, horas)
                     with _candado:
@@ -396,33 +439,46 @@ def procesar_evento(datos):
             if not texto or mensaje.get("is_deleted") or remitente == mi_id:
                 continue
             log(f"DM de {remitente}: {texto!r}")
-            if en_pausa(remitente):
-                log("  el equipo está atendiendo esta conversación, el bot no responde")
-                continue
-            reglas = buscar_reglas(texto, config)
-            for regla in reglas_pendientes_por_si(remitente, texto, config):
-                if regla not in reglas:
-                    reglas.insert(0, regla)
-            regla = elegir_regla(remitente, texto, reglas, config)
-            if not regla:
-                log("  no hace falta responder")
-                continue
-            minutos = regla.get("minutos", config.get("minutos_entre_respuestas", 30))
-            pendientes = []
-            if puede_responder(remitente, regla["nombre"], minutos):
-                pendientes.append(regla)
-                anotar_envio(remitente, regla)
-            else:
-                log(f"  ya se le respondió '{regla['nombre']}' hace poco, se omite")
-            if pendientes:
-                log("  reglas:", ", ".join(r["nombre"] for r in pendientes))
-                nombre = nombre_de_usuario(remitente)
-                responder(remitente, pendientes, nombre)
-                seguimiento = config.get("seguimiento") or {}
-                if seguimiento.get("activo") and any(
-                    r["nombre"] in seguimiento.get("despues_de", []) for r in pendientes
-                ):
-                    programar_seguimiento(remitente, nombre, seguimiento)
+            recibir_dm(remitente, texto, config)
+
+
+def contestar_dm(remitente, textos, config):
+    """Contesta una sola vez todo lo que la persona escribió seguido."""
+    propios = [t for t in textos if not es_del_anuncio(t, config)]
+    if len(propios) < len(textos):
+        with _candado:
+            _preguntas_enviadas[remitente] = _ultima_del_bot[remitente] = time.time()
+        log(f"  {remitente} viene del anuncio, que ya le mandó las preguntas")
+    if not propios:
+        return
+    texto = "\n".join(propios)
+    if en_pausa(remitente):
+        log("  el equipo está atendiendo esta conversación, el bot no responde")
+        return
+    reglas = buscar_reglas(texto, config)
+    for regla in reglas_pendientes_por_si(remitente, texto, config):
+        if regla not in reglas:
+            reglas.insert(0, regla)
+    regla = elegir_regla(remitente, texto, reglas, config)
+    if not regla:
+        log("  no hace falta responder")
+        return
+    minutos = regla.get("minutos", config.get("minutos_entre_respuestas", 30))
+    pendientes = []
+    if puede_responder(remitente, regla["nombre"], minutos):
+        pendientes.append(regla)
+        anotar_envio(remitente, regla)
+    else:
+        log(f"  ya se le respondió '{regla['nombre']}' hace poco, se omite")
+    if pendientes:
+        log("  reglas:", ", ".join(r["nombre"] for r in pendientes))
+        nombre = nombre_de_usuario(remitente)
+        responder(remitente, pendientes, nombre)
+        seguimiento = config.get("seguimiento") or {}
+        if seguimiento.get("activo") and any(
+            r["nombre"] in seguimiento.get("despues_de", []) for r in pendientes
+        ):
+            programar_seguimiento(remitente, nombre, seguimiento)
 
 
 # Comentarios en posts y reels: si traen palabra clave, el bot responde por DM
