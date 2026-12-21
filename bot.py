@@ -304,6 +304,8 @@ _preguntas_enviadas = {}
 _ultima_del_bot = {}
 _whatsapp_recibido = {}
 _atendido_por_equipo = {}
+_intro_enviada = {}
+_cuestionarios = {}
 
 
 def hace_menos(registro, usuario, segundos):
@@ -316,6 +318,8 @@ def anotar_envio(usuario, regla):
         _ultima_del_bot[usuario] = time.time()
         if regla.get("hace_preguntas"):
             _preguntas_enviadas[usuario] = time.time()
+        if regla.get("nombre") == "intro":
+            _intro_enviada[usuario] = time.time()
 
 
 def elegir_regla(usuario, texto, reglas, config):
@@ -346,18 +350,79 @@ def elegir_regla(usuario, texto, reglas, config):
                 return dict(datos, nombre="datos", minutos=HORAS_PREGUNTAS * 60)
             return None
         reglas = [r for r in reglas if not r.get("hace_preguntas")]
-    if reglas:
+    intro = config.get("intro") or {}
+    if intro.get("activo") and hace_menos(_intro_enviada, usuario, HORAS_PREGUNTAS * 3600):
+        # Ya recibió el mensaje suave: lo que conteste ("sí", "ok", "dale"...) recibe
+        # el cuestionario. Si pregunta el precio o por el programa, se le responde eso.
+        directas = [r for r in reglas if r.get("hace_preguntas") or r.get("responde_siempre")]
+        return directas[0] if directas else regla_cuestionario(intro)
+    # Un turno suelto ("4x4", "trabajo 7x7") no es una pregunta: va el mensaje suave.
+    if reglas and not (intro.get("activo") and not es_pregunta
+                       and all(r["nombre"] == "turnos" for r in reglas)):
         return reglas[0]
     # Mensaje sin tema conocido. No se usa con quien ya conversa con el equipo, ni
     # para un "gracias" o un emoji después de una respuesta del bot.
     bienvenida = config.get("bienvenida") or {}
-    if not bienvenida.get("activa") or not re.search(r"[a-z]", normal):
+    if not (intro.get("activo") or bienvenida.get("activa")) or not re.search(r"[a-z]", normal):
         return None
     if hace_menos(_atendido_por_equipo, usuario, DIAS_SIN_BIENVENIDA * 86400):
         return None
     if hace_menos(_ultima_del_bot, usuario, 86400) and not es_pregunta:
         return None
+    if intro.get("activo"):
+        return {"nombre": "intro", "respuesta": [{"texto": intro["texto"]}],
+                "minutos": DIAS_SIN_BIENVENIDA * 1440}
     return dict(bienvenida, nombre="bienvenida", minutos=DIAS_SIN_BIENVENIDA * 1440)
+
+
+def regla_cuestionario(intro):
+    return {"nombre": "cuestionario", "respuesta": [{"texto": intro["cuestionario"]}],
+            "hace_preguntas": True, "minutos": HORAS_PREGUNTAS * 60}
+
+
+# Mensaje suave primero ("Veo que te interesó... te haré unas preguntas") y el
+# cuestionario después: apenas la persona conteste, o solo a los X minutos.
+def programar_cuestionario(usuario, nombre, intro):
+    minutos = intro.get("minutos_cuestionario", 10)
+    with _candado:
+        anterior = _cuestionarios.pop(usuario, None)
+        if anterior:
+            anterior.cancel()
+        timer = threading.Timer(minutos * 60, enviar_cuestionario, args=(usuario, nombre, time.time()))
+        timer.daemon = True
+        _cuestionarios[usuario] = timer
+    timer.start()
+    log(f"  cuestionario programado en {minutos} min si no contesta")
+
+
+def cancelar_cuestionario(usuario):
+    with _candado:
+        anterior = _cuestionarios.pop(usuario, None)
+    if anterior:
+        anterior.cancel()
+
+
+def enviar_cuestionario(usuario, nombre, programado):
+    try:
+        with _candado:
+            _cuestionarios.pop(usuario, None)
+            contesto = _ultimo_dm.get(usuario, 0) > programado
+        if contesto or en_pausa(usuario):
+            return  # su respuesta ya se atiende, o el equipo está conversando
+        if hace_menos(_preguntas_enviadas, usuario, HORAS_PREGUNTAS * 3600) or \
+                hace_menos(_whatsapp_recibido, usuario, HORAS_PREGUNTAS * 3600):
+            return
+        intro = cargar_respuestas().get("intro") or {}
+        if not intro.get("activo"):
+            return
+        regla = regla_cuestionario(intro)
+        if not puede_responder(usuario, regla["nombre"], regla["minutos"]):
+            return
+        anotar_envio(usuario, regla)
+        log(f"Cuestionario a {usuario} (no contestó el mensaje suave)")
+        responder(usuario, [regla], nombre)
+    except Exception as e:  # el timer corre aparte: que un error no pase inadvertido
+        log("ERROR al enviar el cuestionario:", repr(e))
 
 
 # Espera corta antes de contestar: si la persona manda varios mensajes seguidos se
@@ -473,7 +538,10 @@ def contestar_dm(remitente, textos, config):
     if pendientes:
         log("  reglas:", ", ".join(r["nombre"] for r in pendientes))
         nombre = nombre_de_usuario(remitente)
+        cancelar_cuestionario(remitente)
         responder(remitente, pendientes, nombre)
+        if regla["nombre"] == "intro":
+            programar_cuestionario(remitente, nombre, config.get("intro") or {})
         seguimiento = config.get("seguimiento") or {}
         if seguimiento.get("activo") and any(
             r["nombre"] in seguimiento.get("despues_de", []) for r in pendientes

@@ -2,7 +2,8 @@
   "segundos_espera": 12,
   "anuncio": {
     "preguntas": [
-      "¿Más información sobre la asesoría online?"
+      "¿Más información sobre la asesoría online?",
+      "¿Cuánto cuesta la asesoría online?"
     ],
     "respuesta_contiene": "Mi asesoría es online y para mineros"
   },
@@ -143,6 +144,12 @@
       ]
     }
   ],
+  "intro": {
+    "activo": true,
+    "minutos_cuestionario": 10,
+    "texto": "¡Hola {nombre}! 👋 Veo que te interesó transformar tu físico con mi MÉTODO 💪 Te haré unas preguntas simples 👉",
+    "cuestionario": "Este CUESTIONARIO me ayudará con tu objetivo, respóndeme estas preguntas. No genera ningún compromiso con el plan MINDSET.\n\n1. ¿A qué te dedicas?\n2. ¿Cuál es tu objetivo principal?\n3. ¿Cuánto mides y cuánto pesas?\n4. Del 1 al 10, ¿qué tan comprometido estás para lograr una transformación en los próximos 90 días?\n5. ¿Cuánta experiencia tienes entrenando?\n6. ¿Cuál es tu WhatsApp?\n\nCon tus respuestas reviso tu caso y te escribo 🙌"
+  },
   "bienvenida": {
     "activa": true,
     "respuesta": [
