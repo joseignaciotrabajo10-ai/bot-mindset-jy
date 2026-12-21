@@ -10,6 +10,7 @@ y solo muestra en pantalla lo que habría respondido.
 
 import hashlib
 import hmac
+import calendar
 import json
 import os
 import re
@@ -210,6 +211,30 @@ def nombre_de_usuario(usuario_id):
     return limpiar_nombre(datos.get("name") or "")
 
 
+def ya_conversan(usuario, dias):
+    """True si la cuenta le escribió a esa persona en los últimos días. Mira el chat en
+    Instagram, porque la memoria del bot se pierde cada vez que Render lo reinicia."""
+    if MODO_PRUEBA:
+        return False
+    req = urllib.request.Request(
+        f"{API_BASE}/{CUENTA}/conversations?platform=instagram"
+        f"&user_id={usuario}&fields=messages.limit(20)%7Bfrom,created_time%7D",
+        headers={"Authorization": f"Bearer {ACCESS_TOKEN}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            datos = json.loads(r.read())
+        for conversacion in datos.get("data", []):
+            for m in (conversacion.get("messages") or {}).get("data", []):
+                if str((m.get("from") or {}).get("id", "")) != usuario:
+                    hora = calendar.timegm(time.strptime(m["created_time"][:19], "%Y-%m-%dT%H:%M:%S"))
+                    if time.time() - hora < dias * 86400:
+                        return True
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        log("  no se pudo revisar la conversación anterior:", e)
+    return False
+
+
 def limpiar_nombre(nombre):
     """Primer nombre sin signos pegados ("Constanza." -> "Constanza").
     Si el nombre no tiene letras (ej. solo un emoji), devuelve "" y se saluda sin nombre."""
@@ -322,6 +347,12 @@ def anotar_envio(usuario, regla):
             _intro_enviada[usuario] = time.time()
 
 
+def version_corta(regla):
+    if regla.get("texto_corto"):
+        return dict(regla, respuesta=[{"texto": regla["texto_corto"]}], hace_preguntas=False)
+    return regla
+
+
 def elegir_regla(usuario, texto, reglas, config):
     """Elige UNA sola respuesta (o ninguna). Si el texto toca varios temas, gana
     la regla que está más arriba en respuestas.json."""
@@ -337,10 +368,7 @@ def elegir_regla(usuario, texto, reglas, config):
         # Ya recibió las preguntas: lo que escriba puede ser la respuesta a ellas.
         directas = [r for r in reglas if r.get("responde_siempre")]
         if directas:
-            regla = directas[0]
-            if regla.get("texto_corto"):
-                regla = dict(regla, respuesta=[{"texto": regla["texto_corto"]}], hace_preguntas=False)
-            return regla
+            return version_corta(directas[0])
         if not es_pregunta:
             pide_info = contiene(normal, ["info", "informacion"])
             trae_datos = re.search(r"\d", texto) or len(normal.split()) >= 4 or any(
@@ -350,12 +378,23 @@ def elegir_regla(usuario, texto, reglas, config):
                 return dict(datos, nombre="datos", minutos=HORAS_PREGUNTAS * 60)
             return None
         reglas = [r for r in reglas if not r.get("hace_preguntas")]
+        return reglas[0] if reglas else None  # sigue una persona
     intro = config.get("intro") or {}
     if intro.get("activo") and hace_menos(_intro_enviada, usuario, HORAS_PREGUNTAS * 3600):
+        if not intro.get("enviar_cuestionario"):
+            # Las preguntas las hace Jose Ignacio: el bot solo contesta si preguntan
+            # el precio o por resultados.
+            directas = [r for r in reglas if r.get("responde_siempre")]
+            return version_corta(directas[0]) if directas else None
         # Ya recibió el mensaje suave: lo que conteste ("sí", "ok", "dale"...) recibe
         # el cuestionario. Si pregunta el precio o por el programa, se le responde eso.
         directas = [r for r in reglas if r.get("hace_preguntas") or r.get("responde_siempre")]
         return directas[0] if directas else regla_cuestionario(intro)
+    # Interesados en la asesoría (precio, información, turnos): solo el mensaje suave.
+    if intro.get("activo") and reglas and reglas[0]["nombre"] in intro.get("reglas", []):
+        if hace_menos(_atendido_por_equipo, usuario, DIAS_SIN_BIENVENIDA * 86400):
+            return None  # ya conversa con Jose Ignacio
+        return regla_intro(intro, HORAS_PREGUNTAS * 60)
     # Un turno suelto ("4x4", "trabajo 7x7") no es una pregunta: va el mensaje suave.
     if reglas and not (intro.get("activo") and not es_pregunta
                        and all(r["nombre"] == "turnos" for r in reglas)):
@@ -370,9 +409,12 @@ def elegir_regla(usuario, texto, reglas, config):
     if hace_menos(_ultima_del_bot, usuario, 86400) and not es_pregunta:
         return None
     if intro.get("activo"):
-        return {"nombre": "intro", "respuesta": [{"texto": intro["texto"]}],
-                "minutos": DIAS_SIN_BIENVENIDA * 1440}
+        return regla_intro(intro, DIAS_SIN_BIENVENIDA * 1440)
     return dict(bienvenida, nombre="bienvenida", minutos=DIAS_SIN_BIENVENIDA * 1440)
+
+
+def regla_intro(intro, minutos):
+    return {"nombre": "intro", "respuesta": [{"texto": intro["texto"]}], "minutos": minutos}
 
 
 def regla_cuestionario(intro):
@@ -413,7 +455,7 @@ def enviar_cuestionario(usuario, nombre, programado):
                 hace_menos(_whatsapp_recibido, usuario, HORAS_PREGUNTAS * 3600):
             return
         intro = cargar_respuestas().get("intro") or {}
-        if not intro.get("activo"):
+        if not intro.get("activo") or not intro.get("enviar_cuestionario"):
             return
         regla = regla_cuestionario(intro)
         if not puede_responder(usuario, regla["nombre"], regla["minutos"]):
@@ -509,10 +551,12 @@ def procesar_evento(datos):
 
 def contestar_dm(remitente, textos, config):
     """Contesta una sola vez todo lo que la persona escribió seguido."""
-    propios = [t for t in textos if not es_del_anuncio(t, config)]
+    # Si el anuncio contesta solo, su mensaje llega 1 o 2 segundos después de la
+    # pregunta (procesar_evento lo anota). Si no llegó, contesta el bot.
+    propios = textos
+    if hace_menos(_preguntas_enviadas, remitente, HORAS_PREGUNTAS * 3600):
+        propios = [t for t in textos if not es_del_anuncio(t, config)]
     if len(propios) < len(textos):
-        with _candado:
-            _preguntas_enviadas[remitente] = _ultima_del_bot[remitente] = time.time()
         log(f"  {remitente} viene del anuncio, que ya le mandó las preguntas")
     if not propios:
         return
@@ -528,6 +572,9 @@ def contestar_dm(remitente, textos, config):
     if not regla:
         log("  no hace falta responder")
         return
+    if regla["nombre"] == "intro" and ya_conversan(remitente, DIAS_SIN_BIENVENIDA):
+        log("  ya hay una conversación reciente con esta persona, sigue Jose Ignacio")
+        return
     minutos = regla.get("minutos", config.get("minutos_entre_respuestas", 30))
     pendientes = []
     if puede_responder(remitente, regla["nombre"], minutos):
@@ -540,7 +587,7 @@ def contestar_dm(remitente, textos, config):
         nombre = nombre_de_usuario(remitente)
         cancelar_cuestionario(remitente)
         responder(remitente, pendientes, nombre)
-        if regla["nombre"] == "intro":
+        if regla["nombre"] == "intro" and (config.get("intro") or {}).get("enviar_cuestionario"):
             programar_cuestionario(remitente, nombre, config.get("intro") or {})
         seguimiento = config.get("seguimiento") or {}
         if seguimiento.get("activo") and any(
@@ -596,7 +643,22 @@ def procesar_comentario(valor, mi_id, config):
         return
     reglas = reglas[:1]  # un solo tema por mensaje
     minutos = config.get("minutos_entre_respuestas", 180)
-    reglas = [r for r in reglas if puede_responder(autor, "comentario:" + r["nombre"], minutos)]
+    intro = config.get("intro") or {}
+    if intro.get("activo") and reglas[0]["nombre"] in intro.get("reglas", []):
+        # Mismo mensaje suave que por DM, y nunca a quien ya está en conversación.
+        horas = HORAS_PREGUNTAS * 3600
+        if en_pausa(autor) or hace_menos(_atendido_por_equipo, autor, DIAS_SIN_BIENVENIDA * 86400) or any(
+                hace_menos(reg, autor, horas) for reg in (_preguntas_enviadas, _whatsapp_recibido, _intro_enviada)):
+            log("  ya está en conversación, se omite")
+            return
+        reglas = [regla_intro(intro, HORAS_PREGUNTAS * 60)]
+        if ya_conversan(autor, DIAS_SIN_BIENVENIDA):
+            log("  ya hay una conversación reciente con esta persona, se omite")
+            return
+        if not puede_responder(autor, "intro", HORAS_PREGUNTAS * 60):
+            return
+    else:
+        reglas = [r for r in reglas if puede_responder(autor, "comentario:" + r["nombre"], minutos)]
     if not reglas:
         log("  ya se le respondió hace poco por un comentario, se omite")
         return

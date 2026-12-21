@@ -10,7 +10,7 @@
   "minutos_entre_respuestas": 180,
   "horas_pausa_si_responde_equipo": 3,
   "seguimiento": {
-    "activo": true,
+    "activo": false,
     "minutos": 10,
     "despues_de": [
       "programa",
@@ -146,6 +146,12 @@
   ],
   "intro": {
     "activo": true,
+    "reglas": [
+      "precio",
+      "programa",
+      "turnos"
+    ],
+    "enviar_cuestionario": false,
     "minutos_cuestionario": 10,
     "texto": "¡Hola {nombre}! 👋 Veo que te interesó transformar tu físico con mi MÉTODO 💪 Te haré unas preguntas simples 👉",
     "cuestionario": "Este CUESTIONARIO me ayudará con tu objetivo, respóndeme estas preguntas. No genera ningún compromiso con el plan MINDSET.\n\n1. ¿A qué te dedicas?\n2. ¿Cuál es tu objetivo principal?\n3. ¿Cuánto mides y cuánto pesas?\n4. Del 1 al 10, ¿qué tan comprometido estás para lograr una transformación en los próximos 90 días?\n5. ¿Cuánta experiencia tienes entrenando?\n6. ¿Cuál es tu WhatsApp?\n\nCon tus respuestas reviso tu caso y te escribo 🙌"
